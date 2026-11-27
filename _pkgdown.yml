@@ -31,6 +31,11 @@ reference:
 - title: "Building cohort definition sets"
   contents:
   - buildPhenotypeTemplates
+- title: "PheValuator cohorts"
+  desc: "Prevalence and xSpec cohorts for acute and chronic diseases."
+  contents:
+  - buildPrevalenceCohort
+  - buildXSpecCohort
 - title: "Concept sets"
   contents:
   - conceptCategoryMap

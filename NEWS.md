@@ -1,3 +1,10 @@
+PhenotypeTemplates (development version)
+========================================
+
+- `buildPrevalenceCohort()` and `buildXSpecCohort()` build PheValuator
+  prevalence and extremely specific (xSpec) cohorts for acute (`"A"`) and
+  chronic (`"C"`) diseases.
+
 PhenotypeTemplates 0.1.0
 ========================
 
