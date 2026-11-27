@@ -67,6 +67,34 @@ test_that("xSpec has treatment branch in 3 domains and alternative-Dx exclusion"
   expect_equal(exclusion$StartWindow$End$Days, 14)
 })
 
+test_that("xSpec with T and D requires both, with D from 14 days before index", {
+  csD <- mockCs(110L, "D")
+  rule <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD)$InclusionRules[[1]]$expression
+  expect_equal(rule$Type, "ANY")
+  both <- rule$Groups[[1]]
+  expect_equal(both$Type, "ALL")
+  domains <- lapply(both$Groups, function(g) vapply(g$CriteriaList, function(c) names(c$Criteria), ""))
+  expect_equal(domains[[1]], c("DrugExposure", "ProcedureOccurrence", "DeviceExposure"))
+  expect_equal(domains[[2]], c("Observation", "ProcedureOccurrence", "Measurement"))
+  dWindow <- both$Groups[[2]]$CriteriaList[[1]]$StartWindow
+  expect_equal(dWindow$Start$Days, 14)
+  expect_equal(dWindow$End$Days, 0)
+  expect_equal(both$Groups[[2]]$CriteriaList[[1]]$Occurrence$Count, 1)
+  expect_true(rule$Groups[[2]]$CriteriaList[[1]]$Criteria$ConditionOccurrence$First)
+})
+
+test_that("xSpec with only D uses D alone, and includeDiagnostic = FALSE ignores D", {
+  csD <- mockCs(110L, "D")
+  dOnly <- xSpecJson(csI, cs_A = csA, phenotypeLabel = "Test", diseaseCourse = "A", cs_D = csD)
+  expect_equal(
+    vapply(dOnly$InclusionRules[[1]]$expression$CriteriaList, function(c) names(c$Criteria), ""),
+    c("Observation", "ProcedureOccurrence", "Measurement")
+  )
+  off <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD, includeDiagnostic = FALSE)
+  expect_equal(off$InclusionRules, xSpecJson(csI, csT, csA, "Test", "A")$InclusionRules)
+  expect_false("D" %in% vapply(off$ConceptSets, `[[`, "", "name"))
+})
+
 test_that("xSpec removes I concepts from A", {
   json <- xSpecJson(csI, csT, csA, "Test", "A")
   aSet <- Filter(function(s) s$name == "A", json$ConceptSets)[[1]]

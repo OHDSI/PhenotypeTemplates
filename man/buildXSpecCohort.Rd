@@ -11,14 +11,16 @@ buildXSpecCohort(
   phenotypeLabel,
   diseaseCourse = c("A", "C"),
   requireTreatment = FALSE,
-  requireAlternativeDx = FALSE
+  requireAlternativeDx = FALSE,
+  cs_D = NULL,
+  includeDiagnostic = TRUE
 )
 }
 \arguments{
 \item{cs_I}{ConceptSet for the disease of interest. Required.}
 
-\item{cs_T}{ConceptSet for treatments, or NULL. If NULL, inclusion rule 1
-only uses the repeat-diagnosis branch.}
+\item{cs_T}{ConceptSet for treatments, or NULL. If NULL and D is not
+used, inclusion rule 1 only uses the repeat-diagnosis branch.}
 
 \item{cs_A}{ConceptSet for alternative diagnoses, or NULL. If NULL, the
 exclusion rule is omitted.}
@@ -33,6 +35,13 @@ dropping the treatment branch. Default FALSE.}
 \item{requireAlternativeDx}{If TRUE, stop when \code{cs_A} is NULL (or empty
 after removing I concepts) instead of omitting the exclusion rule.
 Default FALSE.}
+
+\item{cs_D}{ConceptSet for diagnostic procedures and measurements, or
+NULL. Ignored when \code{includeDiagnostic = FALSE}.}
+
+\item{includeDiagnostic}{If TRUE (default) and \code{cs_D} is supplied, D is
+used in the treatment evidence as described above. Set to FALSE to
+ignore \code{cs_D}.}
 }
 \value{
 A Capr Cohort object with \code{cohortName} and \code{cohortDescription}
@@ -46,11 +55,18 @@ enough follow-up
 }
 \details{
 \enumerate{
-\item Inclusion: a treatment (T: drug exposure, procedure or device) on the
-index date, OR the person's first-ever I diagnosis plus at least 2 I
-diagnoses in the window (index date only for acute; 14 days before to
-index for chronic, counting occurrences on distinct start dates).
-The repeat-diagnosis rules count condition occurrences only.
+\item Inclusion, any of:
+\itemize{
+\item Treatment evidence: a treatment (T: drug exposure, procedure or
+device) on the index date AND, when D is available, a diagnostic
+procedure or test (D: observation, procedure or measurement) from 14
+days before up to the index date. With only T, T alone is enough; with
+only D, D alone is enough.
+\item The person's first-ever I diagnosis plus at least 2 I diagnoses in the
+window (index date only for acute; 14 days before to index for
+chronic, counting occurrences on distinct start dates). The
+repeat-diagnosis rules count condition occurrences only.
+}
 \item Exclusion: no condition occurrence of an alternative diagnosis (A) any
 time before up to 14 days after index.
 }
