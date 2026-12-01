@@ -13,7 +13,7 @@ buildXSpecCohort(
   requireTreatment = FALSE,
   requireAlternativeDx = FALSE,
   cs_D = NULL,
-  includeDiagnostic = TRUE
+  includeDiagnostic = FALSE
 )
 }
 \arguments{
@@ -37,11 +37,11 @@ after removing I concepts) instead of omitting the exclusion rule.
 Default FALSE.}
 
 \item{cs_D}{ConceptSet for diagnostic procedures and measurements, or
-NULL. Ignored when \code{includeDiagnostic = FALSE}.}
+NULL. Ignored unless \code{includeDiagnostic = TRUE}.}
 
-\item{includeDiagnostic}{If TRUE (default) and \code{cs_D} is supplied, D is
-used in the treatment evidence as described above. Set to FALSE to
-ignore \code{cs_D}.}
+\item{includeDiagnostic}{If TRUE and \code{cs_D} is supplied, D is used in the
+treatment evidence as described above. Default FALSE, because a test
+code without its result value says little about the diagnosis.}
 }
 \value{
 A Capr Cohort object with \code{cohortName} and \code{cohortDescription}

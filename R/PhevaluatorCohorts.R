@@ -79,10 +79,10 @@ buildPrevalenceCohort <- function(cs_I,
 #'   after removing I concepts) instead of omitting the exclusion rule.
 #'   Default FALSE.
 #' @param cs_D ConceptSet for diagnostic procedures and measurements, or
-#'   NULL. Ignored when `includeDiagnostic = FALSE`.
-#' @param includeDiagnostic If TRUE (default) and `cs_D` is supplied, D is
-#'   used in the treatment evidence as described above. Set to FALSE to
-#'   ignore `cs_D`.
+#'   NULL. Ignored unless `includeDiagnostic = TRUE`.
+#' @param includeDiagnostic If TRUE and `cs_D` is supplied, D is used in the
+#'   treatment evidence as described above. Default FALSE, because a test
+#'   code without its result value says little about the diagnosis.
 #' @return A Capr Cohort object with `cohortName` and `cohortDescription`
 #'   attributes.
 #' @export
@@ -94,7 +94,7 @@ buildXSpecCohort <- function(cs_I,
                              requireTreatment = FALSE,
                              requireAlternativeDx = FALSE,
                              cs_D = NULL,
-                             includeDiagnostic = TRUE) {
+                             includeDiagnostic = FALSE) {
   if (is.null(cs_I)) stop("cs_I (disease of interest) is required", call. = FALSE)
   if (missing(phenotypeLabel) || !nzchar(phenotypeLabel)) {
     stop("phenotypeLabel is required", call. = FALSE)

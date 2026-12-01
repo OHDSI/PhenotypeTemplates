@@ -1,0 +1,17 @@
+CATEGORY: {category}
+ROLE OF THIS CATEGORY: {category_role}
+
+CLINICAL DEFINITION
+Name: {source_phenotype}
+Definition: {source_definition}
+Rationale: {clinical_rationale}
+Clinical course: {clinical_course}
+Expected care setting: {expected_care_setting}
+Requires diagnostic test or procedure: {requires_diagnostic_test_or_procedure}
+Requires active treatment within 30 days: {requires_active_treatment_within_30d}
+
+CONCEPT SET: {concept_set_name}
+ITEMS (concept_id | concept_name | domain | is_excluded | include_descendants):
+{items_table}
+
+Review every item and return the JSON result.

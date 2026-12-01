@@ -1,0 +1,1 @@
+Concepts that identify the condition of interest itself. Keep only items whose presence means the patient has this condition (including more specific subtypes). Drop alternative diagnoses, risk factors, symptoms alone, and history-of or screening concepts. Excluded items are good if they are not this condition.

@@ -69,7 +69,7 @@ test_that("xSpec has treatment branch in 3 domains and alternative-Dx exclusion"
 
 test_that("xSpec with T and D requires both, with D from 14 days before index", {
   csD <- mockCs(110L, "D")
-  rule <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD)$InclusionRules[[1]]$expression
+  rule <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD, includeDiagnostic = TRUE)$InclusionRules[[1]]$expression
   expect_equal(rule$Type, "ANY")
   both <- rule$Groups[[1]]
   expect_equal(both$Type, "ALL")
@@ -83,14 +83,15 @@ test_that("xSpec with T and D requires both, with D from 14 days before index", 
   expect_true(rule$Groups[[2]]$CriteriaList[[1]]$Criteria$ConditionOccurrence$First)
 })
 
-test_that("xSpec with only D uses D alone, and includeDiagnostic = FALSE ignores D", {
+test_that("xSpec with only D uses D alone, and D is ignored by default", {
   csD <- mockCs(110L, "D")
-  dOnly <- xSpecJson(csI, cs_A = csA, phenotypeLabel = "Test", diseaseCourse = "A", cs_D = csD)
+  dOnly <- xSpecJson(csI, cs_A = csA, phenotypeLabel = "Test", diseaseCourse = "A", cs_D = csD,
+                     includeDiagnostic = TRUE)
   expect_equal(
     vapply(dOnly$InclusionRules[[1]]$expression$CriteriaList, function(c) names(c$Criteria), ""),
     c("Observation", "ProcedureOccurrence", "Measurement")
   )
-  off <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD, includeDiagnostic = FALSE)
+  off <- xSpecJson(csI, csT, csA, "Test", "A", cs_D = csD)
   expect_equal(off$InclusionRules, xSpecJson(csI, csT, csA, "Test", "A")$InclusionRules)
   expect_false("D" %in% vapply(off$ConceptSets, `[[`, "", "name"))
 })

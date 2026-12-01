@@ -3,7 +3,9 @@ PhenotypeTemplates (development version)
 
 - `buildPrevalenceCohort()` and `buildXSpecCohort()` build PheValuator
   prevalence and extremely specific (xSpec) cohorts for acute (`"A"`) and
-  chronic (`"C"`) diseases.
+  chronic (`"C"`) diseases. Diagnostic evidence (`cs_D`) is optional and off
+  by default (`includeDiagnostic = FALSE`), since test codes without result
+  values are not specific.
 
 PhenotypeTemplates 0.1.0
 ========================
