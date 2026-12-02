@@ -1,0 +1,27 @@
+You are a clinical informatics expert. A concept set bucket for a cohort was built from existing concept sets and reviewed. Decide whether it misses a SPECIFIC group of concepts that would clearly add evidence for the condition, so a new concept set should be created.
+
+Condition: {source_phenotype}
+Definition: {source_definition}
+Clinical rationale: {clinical_rationale}
+Clinical course: {clinical_course}
+Expected care setting: {expected_care_setting}
+
+Bucket: {category}
+Role of this bucket: {category_role}
+
+Concepts currently kept in this bucket (name | include descendants):
+{kept_table}
+
+Concepts reviewed and dropped as not specific enough (name):
+{dropped_table}
+
+Rules:
+1. Propose a new concept set only if a specific, well-defined group is missing. If the kept concepts already cover the condition, or the missing group would be generic or non-specific, return an empty list.
+   A kept concept with include descendants = TRUE already covers all its more specific descendants, so do not propose anything that is a child or variant of it. Do not propose general variants of something already kept (for example another dose strength or brand of a drug when that drug is already kept).
+   Only propose a group that is clearly absent AND its presence strongly suggests this condition rather than related conditions. When unsure, return an empty list; proposing nothing is the normal outcome.
+2. Never re-propose something that was dropped as non-specific, unless you propose only a narrower subset that is specific.
+3. Propose at most {max_sets} concept sets. Each one must be narrow: one idea per set.
+4. "name" is a short name of the target idea, using product, procedure or condition terms a vocabulary search would match (for example "Insulin pen injector").
+5. "clinical_description" is a precise description of what belongs in the set and what does not. State the purpose that makes it specific to this condition, and explicitly exclude the broader or generic forms and the uses for other conditions.
+6. Keep the reason short (max 25 words).
+7. Treatments are valid only for the current condition: propose only treatments given for the condition as it is present now, not for past episodes, prevention or prophylaxis.

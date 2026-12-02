@@ -22,6 +22,7 @@ Rules:
 5. Return every input item exactly once.
 6. You see the whole concept set at once, so use the set logic when judging:
    - include_descendants = TRUE means the item also covers all of its more specific descendant concepts in the OMOP vocabulary, so judge the item by its full scope, not only its own name. A broad item with descendants is Weak if its descendants are mostly off-target.
+   - include_descendants = FALSE means the item covers only that single concept. Judge it by its own meaning only and do not consider its descendants, even if the concept is broad.
    - An item with is_excluded = TRUE removes that concept and its descendants (if include_descendants = TRUE) from the other included items of this same set only. An exclusion is "Good" when it removes off-target concepts from a broad included item, and "Questionable" when it removes concepts that fit the condition.
    - If you rate a broad included item as Weak, its exclusions in this set become unnecessary, so rate them by whether the excluded concept itself is typical for the condition.
 7. Context fit. An item is good only if its presence indicates the event in the context the definition

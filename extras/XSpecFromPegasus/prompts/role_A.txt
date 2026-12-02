@@ -1,1 +1,9 @@
-Conditions whose presence in the patient makes this condition's episode doubtful or invalid, so patients with them are removed from the cohort. Apply the definition's inclusion and exclusion statements exactly. For example, if the definition includes the condition on top of a chronic disease, a generic chronic-disease concept is Weak here, because it would remove valid cases. Only conditions the definition explicitly excludes, or that are clearly mutually exclusive, are good. Excluded items in this set REMOVE concepts from the alternative list. They are good if they are the target condition itself or its subtypes, and questionable otherwise.
+Conditions that make this condition's diagnosis invalid or mutually exclusive, so patients with them are removed from the cohort. Apply the definition's inclusion and exclusion statements exactly.
+
+Keep a concept only if BOTH are true:
+1. The definition explicitly excludes it, or it is a competing diagnosis that is clinically mutually exclusive with this condition, meaning a patient is given one label or the other for the same clinical picture (for example Alzheimer disease versus vascular dementia, or bipolar disorder versus major depressive disorder).
+2. Excluding every patient who has it would not remove real cases of this condition.
+
+A concept is Weak if it can co-occur with this condition, can be caused or triggered by it, can be a complication of it, or is merely something to consider in the differential diagnosis (for example a symptom, an acute event, a shock state or a comorbidity). Excluding those patients would remove valid cases. Also Weak: billing or DRG text, quality-measure text, history-of or status codes, and a generic chronic-disease concept when the definition includes the condition on top of a chronic disease.
+
+Excluded items in this set REMOVE concepts from the alternative list. They are good if they are the target condition itself or its subtypes, and questionable otherwise.

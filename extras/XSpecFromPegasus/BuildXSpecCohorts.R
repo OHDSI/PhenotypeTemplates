@@ -8,6 +8,8 @@
 #        reviewMode = "llm":  rate every item with an LLM (prompts in ./prompts, edit them freely)
 #        reviewMode = "file": reuse item ratings from a previous review CSV (columns item_rating, item_reason)
 #        reviewMode = "none": keep everything
+#      Then, if findNewConcepts = TRUE, the LLM may suggest missing specific concept sets, which Phenelope creates
+#      and the same review rates. Then an optional overrides file drops whole concept sets or adds concepts.
 #   3. Build: merge the kept items into one concept set per bucket and build the xSpec cohorts, plus a
 #      prevalence cohort from the same reviewed I set.
 #
@@ -20,6 +22,9 @@ phenotypes <- c("Acute kidney injury", "Aortic stenosis", "anaphylaxis")
 metadataFile <- "../phenotype_templating/extras/ClinicalDefinitionMetadata.csv"
 outputFolder <- "output/xspec_from_pegasus_o3"
 promptFolder <- "extras/XSpecFromPegasus/prompts"
+# Optional manual clinical decisions applied after the review: drop whole concept sets or add concepts.
+# NULL (default) skips them; see manual_overrides_example.csv for the format.
+overridesFile <- NULL
 
 reviewMode <- "llm"
 reviewFile <- "output/xspec_d_test/concept_set_items_reviewed_v3.csv"
@@ -35,6 +40,23 @@ llmClient <- ellmer::chat_azure_openai(
   credentials = function() keyring::key_get("genai_api_gpt4_key")
 )
 maxItemsPerLlmCall <- Inf # one call per concept set, so the model sees descendants and exclusions together
+
+# Optional: ask the LLM whether a bucket misses a specific group of concepts and, if so, create the set with
+# Phenelope (https://github.com/OHDSI/Phenelope). New concepts go through the same review as all other items.
+# Needs reviewMode = "llm", a vocabulary database and internet access to the Hecate search service
+# (only search terms are sent). Prompt: prompts/suggest.txt
+findNewConcepts <- TRUE
+newConceptBuckets <- c("T")
+maxNewSetsPerBucket <- 2
+vocabDatabaseSchema <- "vocabulary.v20260227"
+# Spark needs a schema with write access for Phenelope's non-drug concept sets (drug sets work without it)
+tempEmulationSchema <- "scratch.scratch_ddymshyt"
+vocabConnectionDetails <- function() {
+  DatabaseConnector::createConnectionDetails(
+    dbms = "spark",
+    connectionString = sub(";*$", ";EnableArrow=0", keyring::key_get("databricks", "connection_string")),
+    user = "token", password = keyring::key_get("databricks", "token"))
+}
 
 # Functions ------------------------------------------------------------------------------------------------------------
 categoryToBucket <- c("Disease of interest" = "I", "Diagnostic procedure" = "D", "Measurement" = "D",
@@ -163,6 +185,95 @@ reviewItemsWithLlm <- function(items, meta, llmClient, prompts, cacheFolder, max
   do.call(rbind, results)
 }
 
+chatStructuredWithRetry <- function(llmClient, system, prompt, type, attempts = 15) {
+  for (attempt in 1:attempts) {
+    res <- tryCatch({
+      llmClient$set_system_prompt(system)
+      llmClient$set_turns(list())
+      llmClient$chat_structured(if (attempt == 1) prompt else paste0(prompt, "\n(retry ", attempt, ")"),
+                                echo = "none", type = type)
+    }, error = function(e) {
+      message("LLM attempt ", attempt, " failed: ", substr(conditionMessage(e), 1, 120))
+      NULL
+    })
+    if (!is.null(res)) return(res)
+    Sys.sleep(1)
+  }
+  stop("LLM failed after ", attempts, " attempts")
+}
+
+# Asks the LLM which specific concept sets (if any) a bucket misses.
+suggestNewConceptSets <- function(reviewed, ph, bucket, m, llmClient, prompts, suggestTemplate, cacheFolder, maxSets) {
+  cacheFile <- file.path(cacheFolder, sprintf("suggest_%s_%s.rds", gsub("[^A-Za-z0-9]+", "_", ph), bucket))
+  if (file.exists(cacheFile)) return(readRDS(cacheFile))
+  d <- reviewed[reviewed$phenotype == ph & reviewed$bucket == bucket & !reviewed$is_excluded, ]
+  tbl <- function(x, withDesc) {
+    x <- x[!duplicated(x$concept_id), ]
+    if (!nrow(x)) return("(none)")
+    paste(if (withDesc) sprintf("%s | %s", x$concept_name, toupper(x$include_descendants)) else x$concept_name,
+          collapse = "\n")
+  }
+  prompt <- fillTemplate(suggestTemplate, list(
+    source_phenotype = m$source_phenotype, source_definition = m$source_definition,
+    clinical_rationale = m$clinical_rationale, clinical_course = m$clinical_course,
+    expected_care_setting = m$expected_care_setting, category = bucket, category_role = prompts$roles[[bucket]],
+    kept_table = tbl(d[d$keep, ], TRUE), dropped_table = tbl(d[!d$keep, ], FALSE),
+    max_sets = as.character(maxSets)))
+  type <- ellmer::type_object(sets = ellmer::type_array(ellmer::type_object(
+    name = ellmer::type_string(), clinical_description = ellmer::type_string(), reason = ellmer::type_string())))
+  res <- chatStructuredWithRetry(llmClient, "You are a clinical informatics expert curating OMOP concept sets.",
+                                 prompt, type)
+  sets <- as.data.frame(res$sets, stringsAsFactors = FALSE)
+  sets <- utils::head(sets, maxSets)
+  saveRDS(sets, cacheFile)
+  sets
+}
+
+# Creates the suggested sets with Phenelope and returns their items in the same layout as the Pegasus items.
+# Set ids are negative so they never clash with Pegasus concept set ids.
+createNewConceptItems <- function(sets, ph, bucket, llmClient, cacheFolder, firstId) {
+  rows <- list()
+  for (i in seq_len(nrow(sets))) {
+    f <- file.path(cacheFolder, sprintf("phenelope_%s_%s_%d.rds", gsub("[^A-Za-z0-9]+", "_", ph), bucket, i))
+    if (file.exists(f)) {
+      expr <- readRDS(f)
+    } else {
+      expr <- NULL
+      for (attempt in 1:4) {
+        expr <- tryCatch(
+          Phenelope::createConceptSet(name = sets$name[i], clinicalDefinition = sets$clinical_description[i],
+                                      llmClient = llmClient, connectionDetails = vocabConnectionDetails(),
+                                      vocabDatabaseSchema = vocabDatabaseSchema,
+                                      tempEmulationSchema = tempEmulationSchema,
+                                      cacheFolder = file.path(cacheFolder, "phenelope_work",
+                                                              sprintf("%s_%s_%d", gsub("[^A-Za-z0-9]+", "_", ph), bucket, i))),
+          error = function(e) { message("Phenelope attempt ", attempt, " failed: ", substr(conditionMessage(e), 1, 120)); NULL })
+        if (!is.null(expr)) break
+      }
+      if (is.null(expr)) { warning("Phenelope failed for: ", sets$name[i]); next }
+      saveRDS(expr, f)
+    }
+    it <- jsonlite::fromJSON(expr, simplifyVector = FALSE)$items
+    if (!length(it)) { message("Phenelope approved no concepts for: ", sets$name[i]); next }
+    chr <- function(v) if (is.null(v)) "" else as.character(v)
+    rows[[length(rows) + 1]] <- data.frame(
+      phenotype = ph, bucket = bucket, concept_set_id = firstId - i + 1,
+      concept_set_name = paste0("Phenelope: ", sets$name[i]),
+      concept_id = vapply(it, function(z) as.numeric(z$concept$CONCEPT_ID), 0),
+      concept_name = vapply(it, function(z) chr(z$concept$CONCEPT_NAME), ""),
+      domain_id = vapply(it, function(z) chr(z$concept$DOMAIN_ID), ""),
+      vocabulary_id = vapply(it, function(z) chr(z$concept$VOCABULARY_ID), ""),
+      concept_class_id = vapply(it, function(z) chr(z$concept$CONCEPT_CLASS_ID), ""),
+      standard_concept = vapply(it, function(z) chr(z$concept$STANDARD_CONCEPT), ""),
+      concept_code = vapply(it, function(z) chr(z$concept$CONCEPT_CODE), ""),
+      is_excluded = vapply(it, function(z) isTRUE(z$isExcluded), TRUE),
+      include_descendants = vapply(it, function(z) isTRUE(z$includeDescendants), TRUE),
+      include_mapped = vapply(it, function(z) isTRUE(z$includeMapped), TRUE),
+      stringsAsFactors = FALSE)
+  }
+  if (length(rows)) do.call(rbind, rows) else NULL
+}
+
 reviewItemsFromFile <- function(items, reviewFile) {
   prev <- read.csv(reviewFile, stringsAsFactors = FALSE)
   idx <- match(paste(items$phenotype, items$concept_set_id, items$concept_id, items$is_excluded),
@@ -189,6 +300,36 @@ mergeBucket <- function(kept) {
   inc$include_mapped <- ave(inc$include_mapped, inc$concept_id, FUN = any)
   merged <- rbind(inc[!duplicated(inc$concept_id), ], exc[!duplicated(exc$concept_id), ])
   merged
+}
+
+# action = "drop": drops every item of the named concept set in the phenotype/bucket.
+# action = "add": adds the concept (with its descriptive columns) as a kept item of a synthetic set.
+applyOverrides <- function(reviewed, overridesFile) {
+  ov <- read.csv(overridesFile, stringsAsFactors = FALSE, colClasses = "character", na.strings = "")
+  ov$concept_id <- as.numeric(ov$concept_id)
+  for (col in c("is_excluded", "include_descendants", "include_mapped")) ov[[col]] <- as.logical(ov[[col]])
+  for (i in seq_len(nrow(ov))) {
+    o <- ov[i, ]
+    if (o$action == "drop") {
+      hit <- reviewed$phenotype == o$phenotype & reviewed$bucket == o$bucket & reviewed$concept_set_name == o$concept_set_name
+      if (!any(hit)) warning("Override matched no items: ", o$phenotype, " / ", o$concept_set_name)
+      reviewed$keep[hit] <- FALSE
+      reviewed$item_rating[hit] <- "Manual override"
+      reviewed$item_reason[hit] <- o$reason
+    } else if (o$action == "add") {
+      new <- reviewed[0, ]
+      new[1, ] <- NA
+      new$phenotype <- o$phenotype; new$bucket <- o$bucket; new$concept_set_id <- 0
+      new$concept_set_name <- o$concept_set_name; new$concept_id <- o$concept_id; new$concept_name <- o$concept_name
+      new$domain_id <- o$domain_id; new$vocabulary_id <- o$vocabulary_id; new$concept_class_id <- o$concept_class_id
+      new$standard_concept <- o$standard_concept; new$concept_code <- as.character(o$concept_code)
+      new$is_excluded <- o$is_excluded; new$include_descendants <- o$include_descendants
+      new$include_mapped <- o$include_mapped; new$item_rating <- "Manual override"; new$item_reason <- o$reason
+      new$keep <- TRUE
+      reviewed <- rbind(reviewed, new)
+    }
+  }
+  reviewed
 }
 
 toCaprConceptSet <- function(merged, name) {
@@ -235,6 +376,32 @@ reviewed <- switch(reviewMode,
   file = reviewItemsFromFile(items, reviewFile),
   none = transform(items, item_rating = "Specific enough", item_reason = "Not reviewed"))
 reviewed$keep <- isKept(reviewed$item_rating)
+# Overrides come first so the suggestion step sees the sets as they will be used
+if (!is.null(overridesFile)) reviewed <- applyOverrides(reviewed, overridesFile)
+
+if (findNewConcepts) {
+  if (reviewMode != "llm") stop("findNewConcepts needs reviewMode = 'llm'")
+  prompts <- loadPrompts(promptFolder)
+  suggestTemplate <- paste(readLines(file.path(promptFolder, "suggest.txt"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  cacheFolder <- file.path(outputFolder, "llm_cache")
+  newItems <- list()
+  for (ph in phenotypes) {
+    m <- meta[tolower(meta$source_phenotype) == tolower(ph), ][1, ]
+    for (b in newConceptBuckets) {
+      sets <- suggestNewConceptSets(reviewed, ph, b, m, llmClient, prompts, suggestTemplate, cacheFolder, maxNewSetsPerBucket)
+      if (!nrow(sets)) { message("no new concepts suggested for ", ph, " (", b, ")"); next }
+      for (i in seq_len(nrow(sets))) message(sprintf("suggested for %s (%s): %s - %s", ph, b, sets$name[i], sets$reason[i]))
+      firstId <- -1000 * match(ph, phenotypes) - 100 * match(b, c("I", "T", "D", "A"))
+      newItems[[length(newItems) + 1]] <- createNewConceptItems(sets, ph, b, llmClient, cacheFolder, firstId)
+    }
+  }
+  newItems <- do.call(rbind, newItems)
+  if (!is.null(newItems) && nrow(newItems)) {
+    newReviewed <- reviewItemsWithLlm(newItems, meta, llmClient, prompts, cacheFolder, maxItemsPerLlmCall)
+    newReviewed$keep <- isKept(newReviewed$item_rating)
+    reviewed <- rbind(reviewed, newReviewed)
+  }
+}
 write.csv(reviewed, file.path(outputFolder, "02_items_reviewed.csv"), row.names = FALSE)
 
 summaryLines <- "# xSpec cohorts from Pegasus concept sets\n"

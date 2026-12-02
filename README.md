@@ -34,6 +34,53 @@ cohorts <- buildPhenotypeTemplates(
 See `vignette("clinical-context-to-phenotype")` for the clinical context
 fields, concept set buckets and the cohort variants produced.
 
+Building PheValuator cohorts
+============================
+
+`extras/XSpecFromPegasus/BuildXSpecCohorts.R` builds the cohorts PheValuator
+needs from the concept sets that Pegasus stores for a phenotype. It writes one
+xSpec and one prevalence cohort definition (JSON) per phenotype. Run it from
+the project root with `Rscript extras/XSpecFromPegasus/BuildXSpecCohorts.R`;
+phenotypes, paths and switches are set at the top of the script.
+
+1. **Extract.** The concept sets of each phenotype are read from the Pegasus
+   database and grouped into the buckets I (condition of interest), T
+   (treatment), A (alternative diagnosis) and D (diagnostic evidence). D is off
+   by default (`includeDiagnostic`) because tests without result values are not
+   specific.
+2. **Review.** For every concept set, o3 rates each item against the phenotype's
+   clinical definition from `ClinicalDefinitionMetadata.csv` (definition,
+   rationale, clinical course, care setting). Items rated "Specific and good",
+   "Specific enough" or "Good exclusion" are kept; the rest are dropped. An item
+   is judged by its full scope, so a broad concept whose descendants are mostly
+   off-target is rated Weak and dropped. The
+   prompts are in `extras/XSpecFromPegasus/prompts` and can be edited. Results
+   are cached in `llm_cache`, so reruns do not call o3 again.
+3. **Manual overrides (off by default).** If `overridesFile` is set, the file
+   drops whole concept sets or adds concepts, each with a reason, so manual
+   clinical decisions are reproducible. See `manual_overrides_example.csv`.
+4. **Find missing concepts.** A second o3 prompt (`prompts/suggest.txt`) looks
+   at the kept and dropped items of a bucket (T by default,
+   `newConceptBuckets`) and proposes narrow concept sets that are missing, each
+   with a name and a clinical description. It proposes nothing when the bucket
+   is already adequate.
+5. **Create them with Phenelope.** Each proposal is passed to
+   [Phenelope](https://github.com/OHDSI/Phenelope) (`createConceptSet()`), which
+   searches the vocabulary and uses an LLM to approve concepts. This needs a
+   vocabulary database, a schema with write access (`tempEmulationSchema`) and
+   access to the Hecate search service (only search terms are sent).
+6. **Review and add.** The Phenelope concepts are reviewed with the same prompts
+   as step 2 and the kept ones are added to the concept sets of that bucket.
+7. **Merge and build.** The kept items of each bucket are merged into one
+   concept set (duplicate concepts are removed, and an exclusion is dropped when
+   its set kept no included item or another set includes the same concept).
+   The script then builds
+   - the xSpec cohort from I, T and A (D if enabled) with `buildXSpecCohort()`, and
+   - the prevalence cohort from the reviewed I set with `buildPrevalenceCohort()`,
+
+   and writes both as JSON with Capr, together with the reviewed items
+   (`02_items_reviewed.csv`) and `summary.md`.
+
 Installation
 ============
 
