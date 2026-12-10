@@ -48,18 +48,19 @@ phenotypes, paths and switches are set at the top of the script.
    (treatment), A (alternative diagnosis) and D (diagnostic evidence). D is off
    by default (`includeDiagnostic`) because tests without result values are not
    specific.
-2. **Review.** For every concept set, o3 rates each item against the phenotype's
+2. **Review.** For every concept set, the LLM (Gemini through `Helios::chat_jnj_gemini`,
+   key `genai_gemini_key`) rates each item against the phenotype's
    clinical definition from `ClinicalDefinitionMetadata.csv` (definition,
    rationale, clinical course, care setting). Items rated "Specific and good",
    "Specific enough" or "Good exclusion" are kept; the rest are dropped. An item
    is judged by its full scope, so a broad concept whose descendants are mostly
    off-target is rated Weak and dropped. The
    prompts are in `extras/XSpecFromPegasus/prompts` and can be edited. Results
-   are cached in `llm_cache`, so reruns do not call o3 again.
+   are cached in `llm_cache`, so reruns do not call the LLM again.
 3. **Manual overrides (off by default).** If `overridesFile` is set, the file
    drops whole concept sets or adds concepts, each with a reason, so manual
    clinical decisions are reproducible. See `manual_overrides_example.csv`.
-4. **Find missing concepts.** A second o3 prompt (`prompts/suggest.txt`) looks
+4. **Find missing concepts.** A second LLM prompt (`prompts/suggest.txt`) looks
    at the kept and dropped items of a bucket (T by default,
    `newConceptBuckets`) and proposes narrow concept sets that are missing, each
    with a name and a clinical description. It proposes nothing when the bucket
@@ -75,7 +76,14 @@ phenotypes, paths and switches are set at the top of the script.
    concept set (duplicate concepts are removed, and an exclusion is dropped when
    its set kept no included item or another set includes the same concept).
    The script then builds
-   - the xSpec cohort from I, T and A (D if enabled) with `buildXSpecCohort()`, and
+   - the xSpec cohort from I, T and A (D if enabled) with `buildXSpecCohort()`.
+     It indexes on I and includes a person with either the first-ever I plus
+     repeat I occurrences in the window (index date for acute, 14 days before
+     for chronic), or the first-ever I (same window) together with a T
+     occurrence on the index date. It excludes patients with an A
+     diagnosis. The domain tables queried (condition, observation,
+     drug, procedure, device, measurement) follow the domains of the concepts
+     in each set, and every domain found is used wherever the set is used, and
    - the prevalence cohort from the reviewed I set with `buildPrevalenceCohort()`,
 
    and writes both as JSON with Capr, together with the reviewed items

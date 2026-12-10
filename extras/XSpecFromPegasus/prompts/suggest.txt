@@ -19,6 +19,7 @@ Rules:
 1. Propose a new concept set only if a specific, well-defined group is missing. If the kept concepts already cover the condition, or the missing group would be generic or non-specific, return an empty list.
    A kept concept with include descendants = TRUE already covers all its more specific descendants, so do not propose anything that is a child or variant of it. Do not propose general variants of something already kept (for example another dose strength or brand of a drug when that drug is already kept).
    Only propose a group that is clearly absent AND its presence strongly suggests this condition rather than related conditions. When unsure, return an empty list; proposing nothing is the normal outcome.
+   Before returning an empty list, check whether a complication or cause that occurs from the day of the first diagnosis up to one month after it, and arises essentially only from this condition, has its own specific treatment. If it does, that treatment can be proposed. If none exists, return an empty list.
 2. Never re-propose something that was dropped as non-specific, unless you propose only a narrower subset that is specific.
 3. Propose at most {max_sets} concept sets. Each one must be narrow: one idea per set.
 4. "name" is a short name of the target idea, using product, procedure or condition terms a vocabulary search would match (for example "Insulin pen injector").

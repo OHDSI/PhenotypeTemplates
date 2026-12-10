@@ -33,11 +33,9 @@ reviewFile <- "output/xspec_d_test/concept_set_items_reviewed_v3.csv"
 includeDiagnostic <- FALSE
 
 # Only needed for reviewMode = "llm"
-llmClient <- ellmer::chat_azure_openai(
-  endpoint = gsub("/openai/deployments.*", "", keyring::key_get("genai_o3_endpoint")),
-  api_version = "2024-12-01-preview",
-  model = "o3",
-  credentials = function() keyring::key_get("genai_api_gpt4_key")
+llmClient <- Helios::chat_jnj_gemini(
+  model = "gemini-3.8-flash",
+  credentials = function() keyring::key_get("genai_gemini_key")
 )
 maxItemsPerLlmCall <- Inf # one call per concept set, so the model sees descendants and exclusions together
 
@@ -363,6 +361,12 @@ repairMojibake <- function(x) {
 meta[] <- lapply(meta, function(col) if (is.character(col)) repairMojibake(col) else col)
 
 items <- extractPegasusItems(phenotypes)
+hasI <- unique(items$phenotype[items$bucket == "I"])
+if (length(setdiff(phenotypes, hasI))) {
+  warning("No Pegasus I concept sets, skipping: ", paste(setdiff(phenotypes, hasI), collapse = ", "))
+  phenotypes <- intersect(phenotypes, hasI)
+  items <- items[items$phenotype %in% phenotypes, ]
+}
 if (!includeDiagnostic) items <- items[items$bucket != "D", ]
 write.csv(items, file.path(outputFolder, "01_pegasus_items.csv"), row.names = FALSE)
 message("extracted ", nrow(items), " items")
