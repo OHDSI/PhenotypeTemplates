@@ -1,19 +1,22 @@
-# Builds PheValuator cohorts WITHOUT Pegasus concept sets: every concept set (I, T, A) is created from scratch
-# by Phenelope (https://github.com/OHDSI/Phenelope) from the condition name and definition in
-# ClinicalDefinitionMetadata.csv. There is no separate LLM review step; Phenelope's own adjudication decides.
+# Builds PheValuator cohorts WITHOUT Pegasus concept sets (v2). For T and A, an LLM first turns the description of the
+# bucket into concrete, narrow concept set names (e.g. "Takotsubo cardiomyopathy"), because Phenelope builds its
+# search terms from the concept set NAME only. Each proposed set is created by Phenelope
+# (https://github.com/OHDSI/Phenelope) and the sets of a bucket are merged. I is one Phenelope set built from the
+# condition name and definition in ClinicalDefinitionMetadata.csv. There is no separate item review step.
 
 # Configuration (paths are relative to the project root) ---------------------------------------------------------------
 phenotypes <- c("Aortic stenosis", "Hypothyroidism", "Acute kidney injury", "acute myocardial infarction")
 metadataFile <- "../phenotype_templating/extras/ClinicalDefinitionMetadata.csv"
-outputFolder <- "output/xspec_scratch_gemini"
+outputFolder <- "output/xspec_scratch_v2_gemini"
 includeT <- TRUE
 includeA <- TRUE
+maxSetsPerBucket <- c(T = 6, A = 8)
 
 deployToAtlas <- TRUE
 atlasBaseUrl <- Sys.getenv("baseUrl")
 atlasAuthMethod <- "windows"
 atlasNamePrefix <- "[PheValuator] "
-atlasNameSuffix <- " [Auto-from-scratch]"
+atlasNameSuffix <- " [Auto-from-scratch v2]"
 
 llmClient <- Helios::chat_jnj_gemini(
   model = "gemini-3.8-flash",
@@ -31,20 +34,55 @@ vocabConnectionDetails <- function() {
 # Functions ------------------------------------------------------------------------------------------------------------
 setLabels <- c(I = "Condition of interest", T = "Treatment", A = "Alternative diagnoses")
 
-# The clinical definitions sent to Phenelope for each bucket
-bucketDefinition <- function(bucket, condition, definition) {
-  switch(bucket,
-    I = paste0(condition, ": ", definition),
-    T = paste0("Condition of interest: ", condition, "\n",
-               "Treatment of condition of interest or treatment of complications of condition of interest which occur not later than a month after the condition of interest. ",
-               "This treatment is very specific to a condition of interest - no other disorders require such a treatment, or complications of any other disorders can't have this treatment"),
-    A = paste0("Condition of interest: ", condition, "\n",
-               "Excluding diagnoses - if such diagnosis is present it makes the condition of interest impossible or very rare"))
+# The clinical definition sent to Phenelope for the condition of interest
+bucketDefinition <- function(bucket, condition, definition) paste0(condition, ": ", definition)
+
+# The role of each bucket, as given to the LLM that proposes concept set names
+bucketRole <- c(
+  T = paste("Treatment of condition of interest or treatment of complications of condition of interest which occurr not later than a month after the condition of interest.",
+            "This treatment is very specific to a condition of interest - no other disorders require such a treatment, or complications of any other disorders can't have this treatment."),
+  A = "Excluding diagnoses - if such diagnosis is present it makes the condition of interest impossible or very rare")
+bucketItemType <- c(T = "procedures or drugs", A = "conditions")
+bucketNameExample <- c(T = "Thrombolytic therapy", A = "Takotsubo cardiomyopathy")
+
+chatStructuredWithRetry <- function(system, prompt, type, attempts = 15) {
+  for (attempt in 1:attempts) {
+    res <- tryCatch({
+      llmClient$set_system_prompt(system)
+      llmClient$set_turns(list())
+      llmClient$chat_structured(if (attempt == 1) prompt else paste0(prompt, "\n(retry ", attempt, ")"),
+                                echo = "none", type = type)
+    }, error = function(e) {
+      message("LLM attempt ", attempt, " failed: ", substr(conditionMessage(e), 1, 120))
+      NULL
+    })
+    if (!is.null(res)) return(res)
+    Sys.sleep(1)
+  }
+  stop("LLM failed after ", attempts, " attempts")
 }
 
-phenelopeItems <- function(ph, bucket, name, definition, cacheFolder) {
+# The LLM turns the bucket role into concrete, narrow concept set names. Phenelope searches by the name only, so the
+# name must be what a vocabulary search should find (one diagnosis, drug or procedure group per set).
+proposeConceptSets <- function(ph, bucket, m, maxSets, cacheFolder) {
+  f <- file.path(cacheFolder, sprintf("proposed_%s_%s.rds", gsub("[^A-Za-z0-9]+", "_", ph), bucket))
+  if (file.exists(f)) return(readRDS(f))
+  prompt <- paste0(
+    "Condition of interest: ", m$condition_name, "\n", bucketRole[[bucket]],
+    "\nPropose up to ", maxSets, " distinct ", bucketItemType[[bucket]], ", return name and clinical description.",
+    "\n'name' is the plain term a vocabulary search should match (for example '", bucketNameExample[[bucket]], "').",
+    "\n'clinical_description' states what belongs in the set and what does not, and why it is specific to the condition of interest.")
+  type <- ellmer::type_object(sets = ellmer::type_array(ellmer::type_object(
+    name = ellmer::type_string(), clinical_description = ellmer::type_string())))
+  res <- chatStructuredWithRetry("You are a clinical informatics expert curating OMOP concept sets.", prompt, type)
+  sets <- utils::head(as.data.frame(res$sets, stringsAsFactors = FALSE), maxSets)
+  saveRDS(sets, f)
+  sets
+}
+
+phenelopeItems <- function(ph, bucket, index, name, definition, cacheFolder) {
   key <- gsub("[^A-Za-z0-9]+", "_", ph)
-  f <- file.path(cacheFolder, sprintf("phenelope_%s_%s.rds", key, bucket))
+  f <- file.path(cacheFolder, sprintf("phenelope_%s_%s_%d.rds", key, bucket, index))
   if (file.exists(f)) {
     expr <- readRDS(f)
   } else {
@@ -55,18 +93,18 @@ phenelopeItems <- function(ph, bucket, name, definition, cacheFolder) {
                                     connectionDetails = vocabConnectionDetails(),
                                     vocabDatabaseSchema = vocabDatabaseSchema,
                                     tempEmulationSchema = tempEmulationSchema,
-                                    cacheFolder = file.path(cacheFolder, "phenelope_work", paste0(key, "_", bucket))),
+                                    cacheFolder = file.path(cacheFolder, "phenelope_work", sprintf("%s_%s_%d", key, bucket, index))),
         error = function(e) { message("Phenelope attempt ", attempt, " failed: ", substr(conditionMessage(e), 1, 120)); NULL })
       if (!is.null(expr)) break
     }
-    if (is.null(expr)) stop("Phenelope failed for ", ph, " (", bucket, ")")
+    if (is.null(expr)) { warning("Phenelope failed for ", ph, " (", bucket, "): ", name); return(NULL) }
     saveRDS(expr, f)
   }
   it <- jsonlite::fromJSON(expr, simplifyVector = FALSE)$items
   if (!length(it)) return(NULL)
   chr <- function(v) if (is.null(v)) "" else as.character(v)
   data.frame(
-    phenotype = ph, bucket = bucket,
+    phenotype = ph, bucket = bucket, concept_set_id = index, concept_set_name = name,
     concept_id = vapply(it, function(z) as.numeric(z$concept$CONCEPT_ID), 0),
     concept_name = vapply(it, function(z) chr(z$concept$CONCEPT_NAME), ""),
     domain_id = vapply(it, function(z) chr(z$concept$DOMAIN_ID), ""),
@@ -78,6 +116,19 @@ phenelopeItems <- function(ph, bucket, name, definition, cacheFolder) {
     include_descendants = vapply(it, function(z) isTRUE(z$includeDescendants), TRUE),
     include_mapped = vapply(it, function(z) isTRUE(z$includeMapped), TRUE),
     stringsAsFactors = FALSE)
+}
+
+# Merges the sets of a bucket. An exclusion only makes sense relative to the set that contains it, so exclusions are
+# dropped when their set has no included item or when another set includes the same concept.
+mergeBucket <- function(kept) {
+  if (is.null(kept) || nrow(kept) == 0) return(NULL)
+  hasInc <- tapply(!kept$is_excluded, kept$concept_set_id, any)
+  kept <- kept[!kept$is_excluded | hasInc[as.character(kept$concept_set_id)], ]
+  inc <- kept[!kept$is_excluded, ]
+  exc <- kept[kept$is_excluded & !(kept$concept_id %in% inc$concept_id), ]
+  inc$include_descendants <- ave(inc$include_descendants, inc$concept_id, FUN = any)
+  inc$include_mapped <- ave(inc$include_mapped, inc$concept_id, FUN = any)
+  rbind(inc[!duplicated(inc$concept_id), ], exc[!duplicated(exc$concept_id), ])
 }
 
 toCaprConceptSet <- function(items, name) {
@@ -145,12 +196,24 @@ for (ph in phenotypes) {
   buckets <- c("I", if (includeT) "T", if (includeA) "A")
   items <- lapply(setNames(buckets, buckets), function(b) {
     message("Phenelope: ", ph, " (", b, ")")
-    phenelopeItems(ph, b, paste0(m$condition_name, " - ", setLabels[[b]]),
-                   bucketDefinition(b, m$condition_name, m$source_definition), cacheFolder)
+    if (b == "I") {
+      return(phenelopeItems(ph, "I", 1, m$condition_name, bucketDefinition(b, m$condition_name, m$source_definition), cacheFolder))
+    }
+    proposed <- proposeConceptSets(ph, b, m, maxSetsPerBucket[[b]], cacheFolder)
+    for (i in seq_len(nrow(proposed))) message(sprintf("proposed for %s (%s): %s", ph, b, proposed$name[i]))
+    parts <- lapply(seq_len(nrow(proposed)), function(i) {
+      phenelopeItems(ph, b, i, proposed$name[i],
+                     paste0("Condition of interest: ", m$condition_name, "\n", bucketRole[[b]], "\n",
+                            "This concept set: ", proposed$name[i], ". ", proposed$clinical_description[i]),
+                     cacheFolder)
+    })
+    parts <- parts[!vapply(parts, is.null, TRUE)]
+    if (length(parts)) do.call(rbind, parts) else NULL
   })
   if (is.null(items$I)) { warning("Phenelope approved no I concepts, skipping ", ph); next }
   allItems[[ph]] <- do.call(rbind, items)
-  sets <- lapply(items, function(x) toCaprConceptSet(x, paste0(ph, " - ", setLabels[[x$bucket[1]]])))
+  sets <- lapply(setNames(names(items), names(items)), function(b)
+    toCaprConceptSet(mergeBucket(items[[b]]), paste0(ph, " - ", setLabels[[b]])))
   tpl <- suppressMessages(suppressWarnings(buildXSpecCohort(
     sets$I, cs_T = sets$T, cs_A = sets$A, phenotypeLabel = tolower(ph), diseaseCourse = course)))
   base <- paste0(gsub("[^A-Za-z0-9]+", "_", tolower(ph)), "_xspec_", c(A = "acute", C = "chronic")[[course]])
