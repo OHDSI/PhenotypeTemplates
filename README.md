@@ -88,6 +88,12 @@ phenotypes, paths and switches are set at the top of the script.
 
    and writes both as JSON with Capr, together with the reviewed items
    (`02_items_reviewed.csv`) and `summary.md`.
+8. **Deploy to Atlas (off by default).** With `deployToAtlas <- TRUE`, every cohort
+   built in the run is created in Atlas through `ROhdsiWebApi`, or updated if a
+   cohort with the same name exists. The WebAPI URL is read from the `baseUrl`
+   environment variable, authorization is Windows (the internal WebAPI needs the
+   `webapi-3.0` branch: `remotes::install_github("OHDSI/ROhdsiWebApi@webapi-3.0")`), and names look like
+   `[PheValuator] anaphylaxis_xspec_acute [Automatic]` (`atlasNamePrefix`, `atlasNameSuffix`). The Atlas ids are written to `atlas_cohorts.csv`.
 
 Installation
 ============

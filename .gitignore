@@ -12,3 +12,4 @@ vignettes/*_files/
 .cached_union_concept*/
 tests/testthat/_problems/
 output/
+extras/XSpecFromPegasus/RunPhenelope.R

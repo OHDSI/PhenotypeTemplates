@@ -17,10 +17,11 @@
 # PEGASUS_DB_RO_USER, PEGASUS_DB_RO_PASSWORD, DATABASECONNECTOR_JAR_FOLDER.
 
 # Configuration (paths are relative to the project root) ---------------------------------------------------------------
-phenotypes <- c("Acute kidney injury", "Aortic stenosis", "anaphylaxis")
+#phenotypes <- c("Acute kidney injury", "Aortic stenosis", "anaphylaxis")
+phenotypes <- c("anaphylaxis")
 # Output of Pegasus generatePhenotypeMetaData(); lives outside this repository
 metadataFile <- "../phenotype_templating/extras/ClinicalDefinitionMetadata.csv"
-outputFolder <- "output/xspec_from_pegasus_o3"
+outputFolder <- "output/xspec_anaphylaxis_gemini"
 promptFolder <- "extras/XSpecFromPegasus/prompts"
 # Optional manual clinical decisions applied after the review: drop whole concept sets or add concepts.
 # NULL (default) skips them; see manual_overrides_example.csv for the format.
@@ -28,6 +29,14 @@ overridesFile <- NULL
 
 reviewMode <- "llm"
 reviewFile <- "output/xspec_d_test/concept_set_items_reviewed_v3.csv"
+
+# Optional: after building, push the cohorts to Atlas (WebAPI). An existing cohort with the same name is updated.
+# The WebAPI URL is read from the `baseUrl` environment variable (.Renviron); authorization is Windows (SSO).
+deployToAtlas <- TRUE
+atlasBaseUrl <- Sys.getenv("baseUrl")
+atlasAuthMethod <- "windows"
+atlasNamePrefix <- "[PheValuator] "
+atlasNameSuffix <- " [Automatic]"
 
 # Diagnostic (D) evidence is off by default: test codes without result values are not specific
 includeDiagnostic <- FALSE
@@ -61,8 +70,35 @@ categoryToBucket <- c("Disease of interest" = "I", "Diagnostic procedure" = "D",
                       "Drug" = "T", "Treatment procedure" = "T", "Alternative diagnosis" = "A")
 keepRatings <- c("Specific and good", "Specific enough", "Good exclusion")
 
-isKept <- function(rating) {
-  startsWith(rating, "Specific and good") | startsWith(rating, "Specific enough") | startsWith(rating, "Good exclusion")
+isKept <- function(rating, bucket) {
+  good <- startsWith(rating, "Specific and good") | startsWith(rating, "Specific enough")
+  good | (startsWith(rating, "Good exclusion") & bucket == "A")
+}
+
+
+authorizeAtlas <- function(baseUrl = atlasBaseUrl, authMethod = atlasAuthMethod) {
+  message("Authorizing ATLAS WebAPI (", authMethod, " auth)...")
+  ROhdsiWebApi::authorizeWebApi(baseUrl = baseUrl, authMethod = authMethod)
+}
+
+# Creates the cohort in Atlas, or replaces the expression of the cohort that already has this exact name
+deployCohortToAtlas <- function(jsonFile, name, baseUrl) {
+  expression <- jsonlite::fromJSON(jsonFile, simplifyVector = FALSE)
+  existing <- ROhdsiWebApi::getCohortDefinitionsMetaData(baseUrl = baseUrl)
+  id <- existing$id[existing$name == name]
+  if (length(id)) {
+    definition <- ROhdsiWebApi::getCohortDefinition(cohortId = id[1], baseUrl = baseUrl)
+    definition$expression <- expression
+    ROhdsiWebApi::updateCohortDefinition(cohortDefinition = definition, baseUrl = baseUrl)
+    message("updated Atlas cohort ", id[1], ": ", name)
+    id[1]
+  } else {
+    ROhdsiWebApi::postCohortDefinition(name = name, cohortDefinition = expression, baseUrl = baseUrl)
+    meta <- ROhdsiWebApi::getCohortDefinitionsMetaData(baseUrl = baseUrl)
+    id <- meta$id[meta$name == name]
+    message("created Atlas cohort ", id[1], ": ", name)
+    id[1]
+  }
 }
 
 extractPegasusItems <- function(phenotypes) {
@@ -379,7 +415,7 @@ reviewed <- switch(reviewMode,
   },
   file = reviewItemsFromFile(items, reviewFile),
   none = transform(items, item_rating = "Specific enough", item_reason = "Not reviewed"))
-reviewed$keep <- isKept(reviewed$item_rating)
+reviewed$keep <- isKept(reviewed$item_rating, reviewed$bucket)
 # Overrides come first so the suggestion step sees the sets as they will be used
 if (!is.null(overridesFile)) reviewed <- applyOverrides(reviewed, overridesFile)
 
@@ -402,20 +438,23 @@ if (findNewConcepts) {
   newItems <- do.call(rbind, newItems)
   if (!is.null(newItems) && nrow(newItems)) {
     newReviewed <- reviewItemsWithLlm(newItems, meta, llmClient, prompts, cacheFolder, maxItemsPerLlmCall)
-    newReviewed$keep <- isKept(newReviewed$item_rating)
+    newReviewed$keep <- isKept(newReviewed$item_rating, newReviewed$bucket)
     reviewed <- rbind(reviewed, newReviewed)
   }
 }
 write.csv(reviewed, file.path(outputFolder, "02_items_reviewed.csv"), row.names = FALSE)
 
 summaryLines <- "# xSpec cohorts from Pegasus concept sets\n"
+builtFiles <- character()
 for (ph in phenotypes) {
   m <- meta[tolower(meta$source_phenotype) == tolower(ph), ][1, ]
   course <- if (grepl("^TRANSIENT", m$clinical_course)) "A" else "C"
   d <- reviewed[reviewed$phenotype == ph, ]
+  setLabels <- c(I = "Condition of interest", D = "Diagnostic evidence", T = "Treatment",
+                 A = "Alternative diagnoses")
   sets <- lapply(c(I = "I", D = "D", T = "T", A = "A"), function(b) {
     merged <- mergeBucket(d[d$bucket == b & d$keep, ])
-    toCaprConceptSet(merged, paste0(ph, " (", b, ")"))
+    toCaprConceptSet(merged, paste0(ph, " - ", setLabels[[b]]))
   })
   tpl <- suppressMessages(suppressWarnings(buildXSpecCohort(
     sets$I, cs_T = sets$T, cs_A = sets$A, cs_D = sets$D,
@@ -429,5 +468,17 @@ for (ph in phenotypes) {
   summaryLines <- c(summaryLines, sprintf("## %s (%s, %s)", ph, base, prevBase),
     sprintf("- %s: %d kept / %d dropped", rownames(tab), tab[, "TRUE"], tab[, "FALSE"]), "")
   message("built ", base, " and ", prevBase)
+  builtFiles <- c(builtFiles, file.path(outputFolder, paste0(c(base, prevBase), ".json")))
 }
 writeLines(summaryLines, file.path(outputFolder, "summary.md"))
+
+if (deployToAtlas) {
+  if (!nzchar(atlasBaseUrl)) stop("Set the baseUrl environment variable or atlasBaseUrl")
+  authorizeAtlas()
+  deployed <- list()
+  for (f in builtFiles) {
+    name <- paste0(atlasNamePrefix, tools::file_path_sans_ext(basename(f)), atlasNameSuffix)
+    deployed[[name]] <- data.frame(atlas_id = deployCohortToAtlas(f, name, atlasBaseUrl), name = name, file = basename(f))
+  }
+  write.csv(do.call(rbind, deployed), file.path(outputFolder, "atlas_cohorts.csv"), row.names = FALSE)
+}

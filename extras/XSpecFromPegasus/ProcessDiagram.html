@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>From Pegasus concept sets to PheValuator cohorts</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px 36px; width: 1500px; font-family: "Segoe UI", Arial, sans-serif; color: #1f2d3d; background: #fff; }
+  h1 { margin: 0 0 4px; font-size: 30px; }
+  .sub { margin: 0 0 22px; color: #5b6b7b; font-size: 16px; }
+  .row { display: flex; align-items: stretch; gap: 0; margin-bottom: 14px; }
+  .box { flex: 1; border-radius: 10px; padding: 12px 14px; border: 2px solid; font-size: 14px; line-height: 1.35; }
+  .box h3 { margin: 0 0 6px; font-size: 16px; }
+  .box ul { margin: 4px 0 0; padding-left: 18px; }
+  .arrow { width: 38px; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #7a8896; }
+  .down { text-align: center; font-size: 26px; color: #7a8896; margin: -4px 0 4px; }
+  .data  { background: #eef4ff; border-color: #6d9eeb; }
+  .llm   { background: #fff4e0; border-color: #f0a830; }
+  .opt   { background: #f3f3f3; border-color: #aaa; border-style: dashed; }
+  .build { background: #e8f6ec; border-color: #4caf6d; }
+  .out   { background: #f1ecfa; border-color: #8e6bc4; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: #fff; border: 1px solid currentColor; margin-left: 6px; vertical-align: middle; }
+  .step { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; background: #1f2d3d; color: #fff; font-size: 13px; margin-right: 6px; }
+  .cols { display: flex; gap: 14px; }
+  .cols .box { flex: 1; }
+  .legend { margin-top: 8px; font-size: 13px; color: #5b6b7b; }
+  .legend span { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 2px solid; vertical-align: middle; margin: 0 4px 0 14px; }
+  code { background: rgba(0,0,0,.06); padding: 0 4px; border-radius: 3px; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>From Pegasus concept sets to PheValuator cohorts</h1>
+<p class="sub">Automatic pipeline: curated concept sets &rarr; LLM review &rarr; missing-concept search &rarr; xSpec and prevalence cohorts &rarr; Atlas</p>
+
+<div class="row">
+  <div class="box data"><h3><span class="step">1</span>Inputs</h3>
+    <b>Pegasus database</b>: concept sets of each phenotype, grouped by category
+    <ul>
+      <li><b>I</b> Condition of interest (the main event)</li>
+      <li><b>T</b> Treatment (drugs, treatment procedures)</li>
+      <li><b>A</b> Alternative diagnoses</li>
+      <li><b>D</b> Diagnostic evidence (off by default)</li>
+    </ul>
+    <b>ClinicalDefinitionMetadata.csv</b>: definition, rationale, clinical course (acute / chronic), care setting
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box llm"><h3><span class="step">2</span>LLM review<span class="tag" style="color:#b9770e">Gemini</span></h3>
+    Every concept in every set is rated against the clinical definition, with a prompt per bucket (<code>prompts/role_I|T|A.txt</code>).
+    <ul>
+      <li>Keep: <i>Specific and good</i>, <i>Specific enough</i>, <i>Good exclusion</i></li>
+      <li>Drop: weak or non-specific concepts</li>
+      <li>Judged by full scope, including descendants</li>
+      <li>T rule: a person using it almost certainly (about 90% or more) has this condition</li>
+    </ul>
+    Results are cached, so reruns do not call the LLM again.
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box opt"><h3><span class="step">3</span>Manual overrides<span class="tag" style="color:#777">optional</span></h3>
+    A reviewer can drop a whole concept set or add concepts, each with a reason, so manual clinical decisions are reproducible.
+  </div>
+</div>
+
+<div class="down">&darr;</div>
+
+<div class="row">
+  <div class="box llm"><h3><span class="step">4</span>Look for missing concepts<span class="tag" style="color:#b9770e">Gemini</span></h3>
+    Looks at the kept and dropped treatment concepts (<code>prompts/suggest.txt</code>) and proposes narrow concept sets that are missing, for example a treatment of a complication that arises essentially only from this condition.
+    <ul>
+      <li>Returns nothing when the bucket is already adequate</li>
+      <li>Never re-proposes what was dropped as non-specific</li>
+    </ul>
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box llm"><h3><span class="step">5</span>Create the sets<span class="tag" style="color:#b9770e">Phenelope</span></h3>
+    Each proposal goes to Phenelope.
+    <ul>
+      <li>LLM writes search terms (drug names)</li>
+      <li>Hecate vocabulary search finds candidates</li>
+      <li>LLM adjudicates each candidate</li>
+    </ul>
+    Only search terms leave the machine.
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box llm"><h3><span class="step">6</span>Review the new concepts<span class="tag" style="color:#b9770e">Gemini</span></h3>
+    The new concepts get the same review as in step 2. The kept ones are added to the treatment set.
+  </div>
+</div>
+
+<div class="down">&darr;</div>
+
+<div class="row">
+  <div class="box build"><h3><span class="step">7</span>Merge and build cohorts<span class="tag" style="color:#2e7d4a">Capr</span></h3>
+    Kept items of each bucket are merged into one concept set: <b>Condition of interest</b>, <b>Treatment</b>, <b>Alternative diagnoses</b>. Duplicates are removed.
+    <div class="cols" style="margin-top:10px">
+      <div class="box" style="background:#fff;border-color:#4caf6d">
+        <h3>xSpec cohort (specific cases)</h3>
+        <b>Entry:</b> first-ever event of I<br>
+        <b>Include, either:</b>
+        <ul>
+          <li><b>Repeat diagnosis:</b> first-ever I and at least 2 I events (acute: index day; chronic: 14 days before to the index day)</li>
+          <li><b>Treatment:</b> first-ever I (same window) and a T event on the index day (and D if enabled)</li>
+        </ul>
+        <b>Exclude:</b> persons with an A diagnosis<br>
+        Without T, only the repeat-diagnosis path applies.
+      </div>
+      <div class="box" style="background:#fff;border-color:#4caf6d">
+        <h3>Prevalence cohort (sensitive)</h3>
+        <b>Entry:</b> first-ever event of I<br>
+        <b>Include / exclude:</b> none<br>
+        Used to find everyone with the condition of interest.
+      </div>
+      <div class="box" style="background:#fff;border-color:#4caf6d">
+        <h3>Domains follow the concepts</h3>
+        Each set queries the tables of its concepts' domains (condition, observation, drug, procedure, device, measurement), and every domain found is used wherever the set is used.
+        <br><br>Acute and chronic cohorts differ only in the time windows.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="down">&darr;</div>
+
+<div class="row">
+  <div class="box out"><h3><span class="step">8</span>Outputs</h3>
+    <ul>
+      <li><code>&lt;phenotype&gt;_xspec_&lt;acute|chronic&gt;.json</code> and <code>&lt;phenotype&gt;_prevalence_&lt;acute|chronic&gt;.json</code></li>
+      <li><code>02_items_reviewed.csv</code>: every concept with its rating and reason (audit trail)</li>
+      <li><code>summary.md</code>: kept and dropped counts per bucket</li>
+    </ul>
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box out"><h3><span class="step">9</span>Deploy to Atlas<span class="tag" style="color:#6a4aa0">optional</span></h3>
+    <code>ROhdsiWebApi</code> creates each cohort in Atlas, or updates the one with the same name.
+    <ul>
+      <li>Name: <code>[PheValuator] &lt;phenotype&gt;_xspec_acute [Automatic]</code></li>
+      <li>Ids are saved in <code>atlas_cohorts.csv</code></li>
+    </ul>
+  </div>
+  <div class="arrow">&rarr;</div>
+  <div class="box out"><h3>Next: PheValuator</h3>
+    xSpec cohort = noisy positives, prevalence cohort = all with the condition. PheValuator trains the model and evaluates the phenotype algorithm.
+  </div>
+</div>
+
+<div class="legend">
+  <span style="background:#eef4ff;border-color:#6d9eeb"></span>data
+  <span style="background:#fff4e0;border-color:#f0a830"></span>LLM step
+  <span style="background:#f3f3f3;border-color:#aaa;border-style:dashed"></span>optional
+  <span style="background:#e8f6ec;border-color:#4caf6d"></span>cohort build
+  <span style="background:#f1ecfa;border-color:#8e6bc4"></span>output
+</div>
+</body>
+</html>

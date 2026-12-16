@@ -26,3 +26,4 @@ Rules:
 5. "clinical_description" is a precise description of what belongs in the set and what does not. State the purpose that makes it specific to this condition, and explicitly exclude the broader or generic forms and the uses for other conditions.
 6. Keep the reason short (max 25 words).
 7. Treatments are valid only for the current condition: propose only treatments given for the condition as it is present now, not for past episodes, prevention or prophylaxis.
+8. A dropped drug can be proposed again as a narrower set defined by delivery form, route or presentation (for example an auto-injector or a pre-filled emergency injection) when that form is used essentially only for this condition, even if the ingredient itself is used for many conditions. Describe the form precisely and exclude the other forms of the ingredient.
