@@ -1,5 +1,5 @@
 # Builds PheValuator cohorts WITHOUT Pegasus concept sets (v2). For T and A, an LLM first turns the description of the
-# bucket into concrete, narrow concept set names (e.g. "Takotsubo cardiomyopathy"), because Phenelope builds its
+# bucket into concrete, narrow concept set names, because Phenelope builds its
 # search terms from the concept set NAME only. Each proposed set is created by Phenelope
 # (https://github.com/OHDSI/Phenelope) and the sets of a bucket are merged. I is one Phenelope set built from the
 # condition name and definition in ClinicalDefinitionMetadata.csv. There is no separate item review step.
@@ -41,9 +41,9 @@ bucketDefinition <- function(bucket, condition, definition) paste0(condition, ":
 bucketRole <- c(
   T = paste("Treatment of condition of interest or treatment of complications of condition of interest which occurr not later than a month after the condition of interest.",
             "This treatment is very specific to a condition of interest - no other disorders require such a treatment, or complications of any other disorders can't have this treatment."),
-  A = "Excluding diagnoses - if such diagnosis is present it makes the condition of interest impossible or very rare")
-bucketItemType <- c(T = "procedures or drugs", A = "conditions")
-bucketNameExample <- c(T = "Thrombolytic therapy", A = "Takotsubo cardiomyopathy")
+  A = paste("Excluding diagnoses - diagnoses that can be mistaken for the condition of interest at presentation (same symptoms or findings, but a different disease), or that make the condition of interest impossible or very rare.",
+            "Do NOT propose preceding or predisposing conditions, risk factors, complications or comorbidities of the condition of interest (they often coexist with it)."))
+bucketItemType <- c(T = "procedures or drugs", A = "conditions (diagnoses only - never procedures, devices, drugs or a state that follows a procedure)")
 
 chatStructuredWithRetry <- function(system, prompt, type, attempts = 15) {
   for (attempt in 1:attempts) {
@@ -70,7 +70,7 @@ proposeConceptSets <- function(ph, bucket, m, maxSets, cacheFolder) {
   prompt <- paste0(
     "Condition of interest: ", m$condition_name, "\n", bucketRole[[bucket]],
     "\nPropose up to ", maxSets, " distinct ", bucketItemType[[bucket]], ", return name and clinical description.",
-    "\n'name' is the plain term a vocabulary search should match (for example '", bucketNameExample[[bucket]], "').",
+    "\n'name' is the plain term a vocabulary search should match (a single diagnosis, procedure or drug group, not a sentence).",
     "\n'clinical_description' states what belongs in the set and what does not, and why it is specific to the condition of interest.")
   type <- ellmer::type_object(sets = ellmer::type_array(ellmer::type_object(
     name = ellmer::type_string(), clinical_description = ellmer::type_string())))
@@ -208,8 +208,16 @@ for (ph in phenotypes) {
                      cacheFolder)
     })
     parts <- parts[!vapply(parts, is.null, TRUE)]
-    if (length(parts)) do.call(rbind, parts) else NULL
+    out <- if (length(parts)) do.call(rbind, parts) else NULL
+    # A holds diagnoses only: drop non-condition concepts
+    if (b == "A" && !is.null(out)) out <- out[out$domain_id == "Condition", ]
+    if (!is.null(out) && nrow(out) == 0) NULL else out
   })
+  # A concept that is evidence for the condition (T) cannot also exclude it (A)
+  if (!is.null(items$A) && !is.null(items$T)) {
+    items$A <- items$A[!(items$A$concept_id %in% items$T$concept_id[!items$T$is_excluded]), ]
+    if (nrow(items$A) == 0) items["A"] <- list(NULL)
+  }
   if (is.null(items$I)) { warning("Phenelope approved no I concepts, skipping ", ph); next }
   allItems[[ph]] <- do.call(rbind, items)
   sets <- lapply(setNames(names(items), names(items)), function(b)
