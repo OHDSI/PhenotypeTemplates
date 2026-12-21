@@ -39,10 +39,12 @@ bucketDefinition <- function(bucket, condition, definition) paste0(condition, ":
 
 # The role of each bucket, as given to the LLM that proposes concept set names
 bucketRole <- c(
-  T = paste("Treatment of condition of interest or treatment of complications of condition of interest which occurr not later than a month after the condition of interest.",
-            "This treatment is very specific to a condition of interest - no other disorders require such a treatment, or complications of any other disorders can't have this treatment."),
-  A = paste("Excluding diagnoses - diagnoses that can be mistaken for the condition of interest at presentation (same symptoms or findings, but a different disease), or that make the condition of interest impossible or very rare.",
-            "Do NOT propose preceding or predisposing conditions, risk factors, complications or comorbidities of the condition of interest (they often coexist with it)."))
+  T = paste("Treatment of condition of interest or treatment of complications of condition of interest which occur not later than a month after the condition of interest.",
+            "This treatment is very specific to a condition of interest - no other disorders require such a treatment, or complications of any other disorders can't have this treatment.",
+            "A treatment that is the standard antidote for a main cause of the condition of interest also counts as specific.",
+            "Return fewer sets, or none, if no treatment is truly specific to this condition; do not fill the list with treatments that are also used for other conditions. Do not propose diagnostic procedures, imaging or tests, only treatments."),
+  A = paste("Excluding diagnoses - the differential diagnosis of the condition of interest: other diagnoses or alternative causes that, as in a standard clinical textbook's differential diagnosis section, can present with the same symptoms or findings or explain the same picture.",
+            "The goal is a very specific cohort, so it is acceptable to lose real cases. Do NOT propose diagnoses that are typical precursors of the condition of interest, i.e. that commonly come before it in the same patient (for example unstable angina before myocardial infarction), or general comorbidities and risk factors that merely accompany it."))
 bucketItemType <- c(T = "procedures or drugs", A = "conditions (diagnoses only - never procedures, devices, drugs or a state that follows a procedure)")
 
 chatStructuredWithRetry <- function(system, prompt, type, attempts = 15) {
@@ -69,6 +71,7 @@ proposeConceptSets <- function(ph, bucket, m, maxSets, cacheFolder) {
   if (file.exists(f)) return(readRDS(f))
   prompt <- paste0(
     "Condition of interest: ", m$condition_name, "\n", bucketRole[[bucket]],
+    "\nClinical definition of the condition of interest: ", m$source_definition,
     "\nPropose up to ", maxSets, " distinct ", bucketItemType[[bucket]], ", return name and clinical description.",
     "\n'name' is the plain term a vocabulary search should match (a single diagnosis, procedure or drug group, not a sentence).",
     "\n'clinical_description' states what belongs in the set and what does not, and why it is specific to the condition of interest.")
